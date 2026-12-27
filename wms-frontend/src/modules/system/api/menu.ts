@@ -11,6 +11,7 @@ import type {
   MenuUpdateParams,
   MenuArchive,
   MenuRollbackParams,
+  MenuExportRequest,
   MenuExportData,
   MenuImportRequest,
   MenuImportResponse,
@@ -198,17 +199,24 @@ export const menuApi = {
   },
 
   /**
-   * 导出菜单配置
+   * 导出菜单配置（支持单菜单、目录及下属页面、所有菜单）
    */
-  exportMenuConfig: (menuId: string) => {
-    return request.post<MenuExportData>('/sys/menu/export', { menuId })
+  exportMenuConfig: (params: string | MenuExportRequest) => {
+    const payload: MenuExportRequest = typeof params === 'string'
+      ? { scope: 'single', menuId: params }
+      : params
+    return request.post<MenuExportData, MenuExportData>('/sys/menu/export', payload, {
+      timeout: 120000
+    })
   },
 
   /**
-   * 导入菜单配置
+   * 导入菜单配置（支持单菜单与目录/全量批量导入）
    */
   importMenuConfig: (data: MenuImportRequest) => {
-    return request.post<MenuImportResponse>('/sys/menu/import', data)
+    return request.post<MenuImportResponse, MenuImportResponse>('/sys/menu/import', data, {
+      timeout: 120000
+    })
   },
 
   /**

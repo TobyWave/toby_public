@@ -10,12 +10,20 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.springframework.util.StringUtils;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 @lombok.RequiredArgsConstructor
 final class MenuImportValidator {
+    static final int MAX_BATCH_NODES = 500;
+    static final int MAX_TREE_DEPTH = 10;
+    private static final String MENU_CODE_REGEX = "[a-z][a-z0-9-]{0,63}";
+
     private final ObjectMapper objectMapper;
 
     /**
@@ -99,6 +107,12 @@ final class MenuImportValidator {
         if (!StringUtils.hasText(menuConfig.getTypeCode())) {
             throw new BusinessException("类型编码不能为空");
         }
+        if (StringUtils.hasText(menuConfig.getMenuCode())) {
+            String normalized = menuConfig.getMenuCode().trim().toLowerCase(Locale.ROOT);
+            if (!normalized.matches(MENU_CODE_REGEX)) {
+                throw new BusinessException("菜单编码格式不合法（需以英文字母开头，仅允许字母、数字和短横线，最长64位）: " + menuConfig.getMenuCode());
+            }
+        }
 
         // 验证configJson格式
         if (StringUtils.hasText(menuConfig.getConfigJson())) {
@@ -114,6 +128,51 @@ final class MenuImportValidator {
         if (StringUtils.hasText(menuConfig.getSqlText())) {
             if (!isSafeSqlForImport(menuConfig.getSqlText())) {
                 throw new BusinessException("sqlText包含不安全的操作");
+            }
+        }
+    }
+
+    /**
+     * 验证批量/目录导入菜单树
+     */
+    void validateBatchImportConfigs(List<MenuExportData.MenuConfigExport> roots) {
+        if (roots == null || roots.isEmpty()) {
+            throw new BusinessException("导入配置中没有可导入的菜单");
+        }
+        Set<String> seenCodes = new HashSet<>();
+        int[] counter = {0};
+        validateBatchNodes(roots, 0, "", seenCodes, counter);
+    }
+
+    private void validateBatchNodes(
+            List<MenuExportData.MenuConfigExport> nodes,
+            int depth,
+            String pathPrefix,
+            Set<String> seenCodes,
+            int[] counter) {
+        if (depth > MAX_TREE_DEPTH) {
+            throw new BusinessException("导入菜单层级过深，最多支持 " + MAX_TREE_DEPTH + " 层");
+        }
+        for (MenuExportData.MenuConfigExport node : nodes) {
+            if (++counter[0] > MAX_BATCH_NODES) {
+                throw new BusinessException("单次最多导入 " + MAX_BATCH_NODES + " 个菜单");
+            }
+            String nodeLabel = node != null && StringUtils.hasText(node.getPageName())
+                    ? (pathPrefix.isEmpty() ? node.getPageName() : pathPrefix + " / " + node.getPageName())
+                    : (pathPrefix.isEmpty() ? "未命名菜单" : pathPrefix + " / 未命名菜单");
+            try {
+                validateImportConfig(node);
+            } catch (BusinessException ex) {
+                throw new BusinessException("菜单「" + nodeLabel + "」校验失败: " + ex.getMessage());
+            }
+            if (StringUtils.hasText(node.getMenuCode())) {
+                String normalizedCode = node.getMenuCode().trim().toLowerCase(Locale.ROOT);
+                if (!seenCodes.add(normalizedCode)) {
+                    throw new BusinessException("导入文件中存在重复的菜单编码: " + normalizedCode);
+                }
+            }
+            if (node.getChildren() != null && !node.getChildren().isEmpty()) {
+                validateBatchNodes(node.getChildren(), depth + 1, nodeLabel, seenCodes, counter);
             }
         }
     }

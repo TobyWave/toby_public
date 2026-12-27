@@ -44,6 +44,7 @@ import TabActions, { type TabActionItem } from './TabActions.vue'
 import { helpText } from '@/modules/system/help/helpText'
 import { Paperclip, Reading } from '@element-plus/icons-vue'
 import { watch, ref, computed, defineAsyncComponent, markRaw, onMounted, onUnmounted } from 'vue'
+import { agentEnabled } from '@/modules/agent/enabled'
 import { menuRoutes, normalizePath } from '@/router/menuRoutes'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/modules/user'
@@ -91,6 +92,23 @@ const DashboardView = markRaw(defineAsyncComponent(() => import('@/views/dashboa
 const ProfileView = markRaw(defineAsyncComponent(() => import('@/modules/auth/views/profile/ProfileView.vue')))
 const SystemDataPage = markRaw(defineAsyncComponent(() => import('@/views/system/SystemDataPage.vue')))
 const IframeViewer = markRaw(defineAsyncComponent(() => import('@/views/system/IframeViewer.vue')))
+const MenuManagement = markRaw(defineAsyncComponent(() => import('@/modules/system/views/menu/MenuManagement.vue')))
+const DictManagement = markRaw(defineAsyncComponent(() => import('@/modules/system/views/dict/DictManagement.vue')))
+const SystemConfigManagement = markRaw(defineAsyncComponent(() => import('@/modules/system/views/config/SystemConfigManagement.vue')))
+const HomePageConfig = markRaw(defineAsyncComponent(() => import('@/views/system/HomePageConfig.vue')))
+const AiModelManagement = agentEnabled
+  ? markRaw(defineAsyncComponent(() => import('@/modules/agent/ModelManagement.vue')))
+  : null
+const NotificationsView = markRaw(defineAsyncComponent(() => import('@/modules/notification/views/NotificationsView.vue')))
+const NotificationManagement = markRaw(defineAsyncComponent(() => import('@/modules/notification/views/NotificationManagement.vue')))
+
+const fixedSystemComponents: Record<string, any> = {
+  'system/menu': MenuManagement,
+  'system/dict': DictManagement,
+  'system/config': SystemConfigManagement,
+  'system/homepage-config': HomePageConfig,
+  ...(AiModelManagement ? { 'system/ai-model': AiModelManagement } : {}),
+}
 
 // ==================== 组件自动导入配置 ====================
 // 新增业务类型时，只需在此添加一行 glob 配置即可
@@ -124,25 +142,26 @@ const getModuleComponents = (moduleName: string): Record<string, any> => {
 const findComponentByPath = (moduleName: string, pageName: string): any => {
   const components = getModuleComponents(moduleName)
 
-  // 构建所有可能的路径
+  // 优先匹配明确入口文件，避免同目录弹窗等子组件被先匹配
   const possiblePaths = [
-    // 完整路径：/src/modules/system/views/menu/MenuManagement.vue
-    `/src/modules/${moduleName}/views/${pageName}/*.vue`,
+    // index文件：/src/modules/demo/views/list/index.vue
+    `/src/modules/${moduleName}/views/${pageName}/index.vue`,
     // 带Management后缀：/src/modules/system/views/menu/*Management.vue
     `/src/modules/${moduleName}/views/${pageName}/*Management.vue`,
-    // index文件：/src/modules/system/views/menu/index.vue
-    `/src/modules/${moduleName}/views/${pageName}/index.vue`,
     // 直接在模块下：/src/modules/system/menu.vue
     `/src/modules/${moduleName}/${pageName}.vue`,
-    // views目录下：/src/modules/system/views/menu/*.vue
+    // views目录下其他页面：/src/modules/system/views/menu/*.vue
     `/src/modules/${moduleName}/views/${pageName}/*.vue`,
   ]
 
   // 在所有可能的路径中查找
   for (const pattern of possiblePaths) {
-    // 使用 glob 模式匹配
+    // 使用 glob 模式匹配，* 不跨越目录层级
+    const matcher = new RegExp(
+      '^' + pattern.replace(/\./g, '\\.').replace(/\*/g, '[^/]+').replace(/\//g, '\\/') + '$'
+    )
     for (const [path, loader] of Object.entries(components)) {
-      if (path.match(new RegExp(pattern.replace(/\*/g, '.*').replace(/\//g, '\\/')))) {
+      if (matcher.test(path)) {
         return markRaw(defineAsyncComponent(loader))
       }
     }
@@ -172,35 +191,36 @@ const findMenuById = (menus: any[], id: string): any => {
 }
 
 const getComponentByPath = (path: string, menu?: any) => {
+  const normalized = normalizePath(path).replace(/^\//, '')
+
   // 首页和个人信息页面
-  if (path === '/dashboard' || path === 'dashboard') return DashboardView
-  if (path === '/profile' || path === 'profile') return ProfileView
-
-  const normalized = (path || '').replace(/^\//, '')
-  if (normalized === 'system/homepage-config') return markRaw(defineAsyncComponent(() => import('@/views/system/HomePageConfig.vue')))
-  if (!menu) {
-    if (normalized === 'notifications') {
-      return markRaw(defineAsyncComponent(() => import('@/modules/notification/views/NotificationsView.vue')))
-    }
-    return SystemDataPage
-  }
-
-  // 通知页面需要菜单记录后才加载管理组件
-  if (normalized === 'notifications') {
-    return markRaw(defineAsyncComponent(() => import('@/modules/notification/views/NotificationsView.vue')))
-  }
-  if (normalized === 'notifications/manage') {
-    return markRaw(defineAsyncComponent(() => import('@/modules/notification/views/NotificationManagement.vue')))
-  }
+  if (normalized === 'dashboard') return DashboardView
+  if (normalized === 'profile') return ProfileView
 
   // 外部链接或iframe使用 IframeViewer
   if (menu?.linkType === 'external' || menu?.linkType === 'iframe') {
     return IframeViewer
   }
 
+  const fixedSystemComponent = fixedSystemComponents[normalized]
+  if (fixedSystemComponent) return fixedSystemComponent
+
+  if (normalized === 'notifications') return NotificationsView
+  if (!menu) {
+    return SystemDataPage
+  }
+
+  // 通知页面需要菜单记录后才加载管理组件
+  if (normalized === 'notifications/manage') {
+    return NotificationManagement
+  }
+
   // 如果菜单配置了 url 且是内部路由，动态加载对应的组件
-  if (menu?.url && menu?.linkType === 'internal') {
-    const componentPath = menu.url.replace(/^\//, '')
+  if (menu?.url && (!menu.linkType || menu.linkType === 'internal')) {
+    const componentPath = normalizePath(menu.url).replace(/^\//, '')
+    const fixedByMenuUrl = fixedSystemComponents[componentPath]
+    if (fixedByMenuUrl) return fixedByMenuUrl
+
     const segments = componentPath.split('/')
 
     if (segments.length >= 2) {
@@ -277,9 +297,17 @@ const openTab = (
   }
 
   if (index < 0) {
-    const component = url.startsWith('/system/') && route.name !== 'MenuPage' && route.matched?.[1]?.components?.default
+    const normalizedUrl = normalizePath(url)
+    const matchedSystemComponent = linkType !== 'iframe'
+      && linkType !== 'external'
+      && normalizedUrl.startsWith('/system/')
+      && normalizePath(route.path) === normalizedUrl
+      && route.name !== 'MenuPage'
+      && route.name !== 'DynamicRoute'
+      && route.matched?.[1]?.components?.default
       ? markRaw(route.matched[1].components.default)
-      : getComponentByPath(url, menu)
+      : null
+    const component = matchedSystemComponent || getComponentByPath(url, menu)
     const pinned = Boolean(options.pinned)
 
     tabs.value = sortPinnedTabs([

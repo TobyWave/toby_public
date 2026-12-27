@@ -12,7 +12,10 @@
               </div>
             </div>
           </template>
-          <HelpTransfer @changed="notifyHelpChanged" />
+          <div class="tree-transfer-bar">
+            <HelpTransfer @changed="notifyHelpChanged" />
+            <el-button class="wms-btn wms-btn--outline" :icon="Download" @click="openMenuTransfer('export', { scope: 'all' })">{{ sysText('菜单导入导出') }}</el-button>
+          </div>
           <div class="menu-tree-search">
             <el-input
               v-model="treeSearchKeyword"
@@ -65,6 +68,18 @@
                         <el-icon><DocumentCopy /></el-icon>
                         <span>{{ sysText('复制菜单') }}</span>
                       </el-dropdown-item>
+                      <el-dropdown-item v-if="isMenuDirectory(data)" command="export-dir" divided>
+                        <el-icon><Download /></el-icon>
+                        <span>{{ sysText('导出目录页面') }}</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="isMenuDirectory(data)" command="import-dir">
+                        <el-icon><Upload /></el-icon>
+                        <span>{{ sysText('导入到此目录') }}</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="!isMenuDirectory(data)" command="export-single" divided>
+                        <el-icon><Download /></el-icon>
+                        <span>{{ sysText('导出此菜单') }}</span>
+                      </el-dropdown-item>
                       <el-dropdown-item command="delete" divided>
                         <el-icon><Delete /></el-icon>
                         <span>{{ sysText('删除菜单') }}</span>
@@ -90,11 +105,38 @@
                 <!-- 新建模式：显示导入配置按钮 -->
                 <el-button class="wms-btn wms-btn--business" v-if="!menuForm.id" @click="handleImportConfig" :icon="Upload">{{ sysText('导入配置') }}</el-button>
 
-                <!-- 编辑模式：显示导出和导入覆盖按钮 -->
+                <!-- 编辑模式：显示导出和导入下拉菜单 -->
                 <template v-else>
                   <HelpSettings v-if="menuForm.pageType !== 'directory'" :key="String(menuForm.id)" :menu-id="String(menuForm.id)" />
-                  <el-button class="wms-btn wms-btn--outline" @click="handleExportConfig" :icon="Download">{{ sysText('导出配置') }}</el-button>
-                  <el-button class="wms-btn wms-btn--business" @click="handleImportOverwrite" :icon="Upload">{{ sysText('导入覆盖') }}</el-button>
+                  <el-dropdown trigger="click" @command="handleExportCommand">
+                    <el-button class="wms-btn wms-btn--outline" :icon="Download">
+                      {{ sysText('导出配置') }}<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                    </el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="single">{{ sysText('导出当前菜单') }}</el-dropdown-item>
+                        <el-dropdown-item v-if="currentExportDirectoryId" command="directory">
+                          {{ isCurrentMenuDirectory ? sysText('导出当前目录及下属页面') : sysText('导出所在目录及下属页面') }}
+                        </el-dropdown-item>
+                        <el-dropdown-item command="all" divided>{{ sysText('导出所有菜单') }}</el-dropdown-item>
+                        <el-dropdown-item command="dialog" divided>{{ sysText('更多导出选项...') }}</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                  <el-dropdown trigger="click" @command="handleImportCommand">
+                    <el-button class="wms-btn wms-btn--business" :icon="Upload">
+                      {{ sysText('导入配置') }}<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                    </el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="overwrite">{{ sysText('导入覆盖当前菜单') }}</el-dropdown-item>
+                        <el-dropdown-item v-if="currentExportDirectoryId" command="directory">
+                          {{ isCurrentMenuDirectory ? sysText('批量导入到当前目录') : sysText('批量导入到所在目录') }}
+                        </el-dropdown-item>
+                        <el-dropdown-item command="all" divided>{{ sysText('批量导入全部菜单') }}</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
                 </template>
 
                 <el-tag v-if="menuForm.revision" type="info">{{ sysText('版本') }} {{ menuForm.revision.slice(0, 8) }}</el-tag>
@@ -2951,6 +2993,13 @@ DELETE FROM main_table WHERE id = #{id};`"
       </template>
     </el-dialog>
 
+    <MenuTransferDialog
+      ref="menuTransferDialogRef"
+      :menu-tree="menuTreeData"
+      :selected-menu="selectedMenu"
+      @imported="handleBatchMenusImported"
+    />
+
     <MenuGuide ref="guide" />
     <el-dialog v-model="sqlHelpVisible" :title="sysText('多条SQL使用帮助')" width="min(760px, 94vw)" top="6vh" append-to-body destroy-on-close>
       <div class="sql-help">
@@ -2988,6 +3037,7 @@ import GuideHint from '@/modules/system/views/menu/editor/GuideHint.vue'
 import i18n from '@/locales'
 import GuideLink from './editor/GuideLink.vue'
 import HelpTransfer from '../../help/HelpTransfer.vue'
+import MenuTransferDialog, { type OpenExportPreset, type OpenImportPreset } from './MenuTransferDialog.vue'
 import { notifyHelpChanged } from '../../help/helpApi'
 import HelpSettings from '../../help/HelpSettings.vue'
 import MenuGuide from './editor/MenuGuide.vue'
@@ -3001,14 +3051,23 @@ import { tabMenus } from '@/modules/system/composables/pageLayout'
 import { DEFAULT_PAGE_SIZE } from '@/modules/system/composables/pageSize'
 import { suggestedMenuCode } from './menuCode'
 import { buildReorderPayload, canDropMenuNode, matchesMenuTreeNode, type TreeDropType } from './menuTreeUtils'
+import {
+  MAX_MENU_IMPORT_BYTES,
+  buildMenuExportFileName,
+  isBatchExportData,
+  isMenuDirectory,
+  isValidMenuExportData,
+  resolveCurrentDirectoryId
+} from './menuTransferUtils'
 import { provide, defineAsyncComponent, ref, reactive, onBeforeUnmount, onMounted, computed, watch, nextTick } from 'vue'
 import { ElMessage, ElMessageBox, ElLoading, type FormInstance, type FormRules } from 'element-plus'
-import { Check, Switch, DocumentCopy, Setting, Clock, View, RefreshLeft, MoreFilled, Upload, Download, MagicStick, InfoFilled, Plus, Delete, Crop, FullScreen, Files, Grid, Link, DataLine, Search } from '@element-plus/icons-vue'
+import { ArrowDown, Check, Switch, DocumentCopy, Setting, Clock, View, RefreshLeft, MoreFilled, Upload, Download, MagicStick, InfoFilled, Plus, Delete, Crop, FullScreen, Files, Grid, Link, DataLine, Search } from '@element-plus/icons-vue'
 import {
   menuApi,
   type Menu,
   type MenuArchive,
   type MenuExportData,
+  type MenuImportResponse,
   type ConfigDiff
 } from '@/modules/system/api/menu'
 import { useUserStore } from '@/store/modules/user'
@@ -3034,6 +3093,7 @@ const I18nConfigDialog = defineAsyncComponent(() => import('@/components/I18nCon
 const TableSettingsDialog = defineAsyncComponent(() => import('@/components/TableSettingsDialog.vue'))
 const ProcedureParamEditor = defineAsyncComponent(() => import('@/components/ProcedureParamEditor.vue'))
 const ExportButtonDialog = defineAsyncComponent(() => import('./ExportButtonDialog.vue'))
+const menuTransferDialogRef = ref<InstanceType<typeof MenuTransferDialog>>()
 const ButtonFormFieldEditor = defineAsyncComponent(() => import('@/components/ButtonFormFieldEditor.vue'))
 const MenuColumnEditor = defineAsyncComponent(() => import('./editor/MenuColumnEditor.vue'))
 const MenuButtonEditor = defineAsyncComponent(() => import('./editor/MenuButtonEditor.vue'))
@@ -3988,6 +4048,15 @@ const handleMenuCommand = (command: string, menu: Menu) => {
     case 'copy':
       handleCopyMenu(menu)
       break
+    case 'export-dir':
+      openMenuTransfer('export', { scope: 'directory', menuId: menu.id })
+      break
+    case 'import-dir':
+      openMenuTransfer('import', { parentId: menu.id })
+      break
+    case 'export-single':
+      void exportSingleMenuById(menu.id, menu.pageName)
+      break
     case 'delete':
       handleDeleteMenu(menu)
       break
@@ -4019,7 +4088,12 @@ const handleNodeContextMenu = (event: MouseEvent, data: any) => {
   const menuItems = [
     { icon: 'Plus', text: '添加子菜单', command: 'add' },
     { icon: 'DocumentCopy', text: '复制菜单', command: 'copy' },
-    { icon: 'Edit', text: '编辑菜单', command: 'edit' },
+    ...(isMenuDirectory(data)
+      ? [
+          { icon: 'Download', text: '导出目录页面', command: 'export-dir' },
+          { icon: 'Upload', text: '导入到此目录', command: 'import-dir' }
+        ]
+      : [{ icon: 'Download', text: '导出此菜单', command: 'export-single' }]),
     { icon: 'Delete', text: '删除菜单', command: 'delete' }
   ]
 
@@ -8838,38 +8912,111 @@ const hasButtonPageConfig = (button: any) => {
 
 // ==================== 导入导出相关方法 ====================
 
+const currentExportDirectoryId = computed(() => {
+  if (!menuForm.id) return undefined
+  if (menuForm.pageType === 'directory') return String(menuForm.id)
+  return resolveCurrentDirectoryId(menuTreeData.value, menuForm.id)
+})
+
+const isCurrentMenuDirectory = computed(() => {
+  if (!menuForm.id) return false
+  if (menuForm.pageType === 'directory') return true
+  const current = findMenuInTree(menuTreeData.value, String(menuForm.id))
+  return isMenuDirectory(current)
+})
+
+const openMenuTransfer = (tab: 'export' | 'import', preset?: OpenExportPreset | OpenImportPreset) => {
+  if (tab === 'export') {
+    menuTransferDialogRef.value?.openExport(preset as OpenExportPreset | undefined)
+  } else {
+    menuTransferDialogRef.value?.openImport(preset as OpenImportPreset | undefined)
+  }
+}
+
+const downloadMenuExportFile = (exportData: MenuExportData, scope: 'single' | 'directory' | 'all', label?: string) => {
+  const jsonStr = JSON.stringify(exportData, null, 2)
+  const blob = new Blob([jsonStr], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = buildMenuExportFileName(scope, label)
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+const exportSingleMenuById = async (menuId: string | undefined, pageName?: string) => {
+  if (!menuId) {
+    ElMessage.warning(sysText('请先选择要导出的菜单'))
+    return
+  }
+  try {
+    const exportData = await menuApi.exportMenuConfig(menuId)
+    downloadMenuExportFile(exportData, 'single', pageName || exportData.menu?.pageName)
+    ElMessage.success(sysText('配置导出成功'))
+  } catch (error: any) {
+    showFailure(error, sysText('导出失败'))
+  }
+}
+
 /**
  * 导出菜单配置
  */
 const handleExportConfig = async () => {
-  if (!menuForm.id) {
-    ElMessage.warning(sysText('请先选择要导出的菜单'))
+  await exportSingleMenuById(menuForm.id, menuForm.pageName)
+}
+
+const handleExportCommand = async (command: string) => {
+  if (command === 'single') {
+    await handleExportConfig()
     return
   }
+  if (command === 'directory') {
+    const dirId = currentExportDirectoryId.value
+    if (!dirId) {
+      ElMessage.warning(sysText('当前菜单没有所属目录'))
+      return
+    }
+    openMenuTransfer('export', { scope: 'directory', menuId: dirId })
+    return
+  }
+  if (command === 'all') {
+    try {
+      const exportData = await menuApi.exportMenuConfig({ scope: 'all' })
+      downloadMenuExportFile(exportData, 'all')
+      ElMessage.success(sysText('配置导出成功'))
+    } catch (error: any) {
+      showFailure(error, sysText('导出失败'))
+    }
+    return
+  }
+  if (command === 'dialog') {
+    openMenuTransfer('export', { menuId: menuForm.id })
+  }
+}
 
-  try {
-    // 响应拦截器已经提取了data，所以直接获取返回值
-    const exportData = await menuApi.exportMenuConfig(menuForm.id)
+const handleImportCommand = (command: string) => {
+  if (command === 'overwrite') {
+    handleImportOverwrite()
+    return
+  }
+  if (command === 'directory') {
+    openMenuTransfer('import', { parentId: currentExportDirectoryId.value })
+    return
+  }
+  if (command === 'all') {
+    openMenuTransfer('import', { parentId: '0' })
+  }
+}
 
-    // 格式化JSON
-    const jsonStr = JSON.stringify(exportData, null, 2)
-
-    // 创建Blob并下载
-    const blob = new Blob([jsonStr], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-
-    // 文件名：菜单名_配置_时间戳.json
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '').slice(0, -5)
-    link.download = `${menuForm.pageName}_配置_${timestamp}.json`
-
-    link.click()
-    URL.revokeObjectURL(url)
-
-    ElMessage.success(sysText('配置导出成功'))
-  } catch (error: any) {
-    showFailure(error, sysText('导出失败'))
+const handleBatchMenusImported = async (response: MenuImportResponse) => {
+  await refreshUserMenus()
+  await getMenuTree()
+  const focusId = menuForm.id || response.menuId
+  if (focusId) {
+    const target = findMenuInTree(menuTreeData.value, String(focusId))
+    if (target) {
+      handleNodeClick(target)
+    }
   }
 }
 
@@ -8901,14 +9048,16 @@ const handleFileChange = async (event: Event) => {
   if (!file) return
 
   // 验证文件类型
-  if (!file.name.endsWith('.json')) {
+  if (!file.name.toLowerCase().endsWith('.json')) {
     ElMessage.error(sysText('请选择JSON文件'))
+    target.value = ''
     return
   }
 
-  // 验证文件大小（1MB限制）
-  if (file.size > 1024 * 1024) {
-    ElMessage.error(sysText('文件大小不能超过1MB'))
+  // 验证文件大小（20MB限制，兼容目录及全量菜单配置）
+  if (file.size > MAX_MENU_IMPORT_BYTES) {
+    ElMessage.error(sysText('文件大小不能超过20MB'))
+    target.value = ''
     return
   }
 
@@ -8917,13 +9066,27 @@ const handleFileChange = async (event: Event) => {
     const text = await file.text()
     const config: MenuExportData = JSON.parse(text)
 
-    // 验证版本
-    if (!config.version || !config.menu) {
+    if (!isValidMenuExportData(config)) {
       ElMessage.error(sysText('无效的配置文件格式'))
+      target.value = ''
       return
     }
 
-    // 根据当前状态判断导入模式
+    // 识别到目录包或全量菜单包时，自动打开批量导入预览弹窗
+    if (isBatchExportData(config)) {
+      const targetParentId = config.scope === 'all'
+        ? '0'
+        : (menuForm.id ? currentExportDirectoryId.value : menuForm.parentId) || '0'
+      openMenuTransfer('import', {
+        parentId: targetParentId,
+        fileName: file.name,
+        config
+      })
+      target.value = ''
+      return
+    }
+
+    // 单菜单配置：根据当前状态判断导入模式
     if (menuForm.id) {
       // 编辑模式 - 显示差异预览
       await showImportPreview(config)
@@ -9194,6 +9357,13 @@ onMounted(() => {
       flex-direction: column;
       padding-inline: 8px;
       overflow: hidden;
+    }
+
+    .tree-transfer-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 6px;
     }
 
     .menu-tree-search {

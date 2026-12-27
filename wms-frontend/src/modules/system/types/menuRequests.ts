@@ -94,14 +94,28 @@ export interface MenuRollbackParams {
 
 // ==================== 导入导出相关类型 ====================
 
+export type MenuExportScope = 'single' | 'directory' | 'all'
+export type MenuImportMode = 'create' | 'overwrite' | 'sync' | 'create_missing' | 'create_all'
+
+/**
+ * 菜单导出请求参数
+ */
+export interface MenuExportRequest {
+  scope?: MenuExportScope
+  menuId?: string
+  includeSelf?: boolean
+}
+
 /**
  * 菜单导出数据
  */
 export interface MenuExportData {
   version: string
+  scope?: MenuExportScope
   exportTime: string
   exportedBy: string
-  menu: MenuConfigExport
+  menu?: MenuConfigExport
+  menus?: MenuConfigExport[]
 }
 
 /**
@@ -121,6 +135,9 @@ export interface MenuConfigExport {
   pageType?: MenuPageType
   configJson?: string
   i18nJson?: string
+  status?: number
+  remark?: string
+  children?: MenuConfigExport[]
 }
 
 /**
@@ -129,20 +146,48 @@ export interface MenuConfigExport {
 export interface MenuImportRequest {
   previewOnly?: boolean
   revision?: string
-  mode: 'create' | 'overwrite'
+  mode: MenuImportMode
   menuId?: string
   parentId?: string
+  mergeIntoTargetDirectory?: boolean
+  preserveStatus?: boolean
+  selectedNodeKeys?: string[]
   config: MenuExportData
+}
+
+/**
+ * 批量菜单导入单节点预览/结果
+ */
+export interface MenuImportItemResult {
+  nodeKey: string
+  parentNodeKey?: string | null
+  depth: number
+  pathLabel: string
+  pageName: string
+  menuCode?: string
+  resolvedMenuCode?: string
+  pageType?: string
+  action: 'create' | 'update' | 'skip'
+  targetMenuId?: string
+  targetPageName?: string
+  reason?: string
+  diffs?: Record<string, ConfigDiff>
 }
 
 /**
  * 菜单导入响应
  */
 export interface MenuImportResponse {
-  menuId: string
-  pageName: string
+  menuId?: string
+  pageName?: string
+  batch?: boolean
+  totalCount?: number
+  createdCount?: number
+  updatedCount?: number
+  skippedCount?: number
+  items?: MenuImportItemResult[]
   warnings?: string[]
-  diffs?: ConfigDiff[]
+  diffs?: Record<string, ConfigDiff> | ConfigDiff[]
 }
 
 /**

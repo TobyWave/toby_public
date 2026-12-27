@@ -321,10 +321,10 @@ public class MenuController {
     @Operation(summary = "导出菜单配置")
     @PostMapping("/export")
     @PreAuthorize(AuthExpressions.MENU)
-    @Log(module = "菜单管理", businessType = BusinessType.OTHER, description = "导出菜单配置")
+    @Log(module = "菜单管理", businessType = BusinessType.OTHER, description = "导出菜单配置", isSaveResponseData = false)
     public Result<com.example.wms.modules.system.dto.MenuExportData> exportMenuConfig(
             @Valid @RequestBody com.example.wms.modules.system.dto.MenuExportRequest request) {
-        com.example.wms.modules.system.dto.MenuExportData response = menuService.exportMenuConfig(request.getMenuId());
+        com.example.wms.modules.system.dto.MenuExportData response = menuService.exportMenuConfig(request);
         return Result.success(response);
     }
 
@@ -332,7 +332,7 @@ public class MenuController {
     @PostMapping("/import")
     @PreAuthorize(AuthExpressions.MENU)
     @Transactional
-    @Log(module = "菜单管理", businessType = BusinessType.OTHER, description = "导入菜单配置")
+    @Log(module = "菜单管理", businessType = BusinessType.OTHER, description = "导入菜单配置", isSaveRequestData = false, isSaveResponseData = false)
     public Result<com.example.wms.modules.system.dto.MenuImportResponse> importMenuConfig(
             @Valid @RequestBody com.example.wms.modules.system.dto.MenuImportRequest request) {
         com.example.wms.modules.system.dto.MenuImportResponse response = menuService.importMenuConfig(request);

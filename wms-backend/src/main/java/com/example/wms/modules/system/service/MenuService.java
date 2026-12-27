@@ -707,7 +707,8 @@ public class MenuService {
             log.info("菜单配置归档成功: menuId={}, archiveId={}", menu.getId(), archive.getId());
         } catch (Exception e) {
             log.error("菜单配置归档失败: menuId={}", menu.getId(), e);
-            throw new BusinessException("菜单归档失败，已停止发布", e);
+            String label = StringUtils.hasText(menu.getPageName()) ? "「" + menu.getPageName() + "」" : "";
+            throw new BusinessException("菜单" + label + "归档失败，已停止发布", e);
         }
     }
 
@@ -2117,42 +2118,32 @@ public class MenuService {
     // ==================== 导入导出相关方法 ====================
 
     /**
-     * 导出菜单配置
+     * 导出单个菜单配置
      * @param menuId 菜单ID
      * @return 导出数据
      */
     public com.example.wms.modules.system.dto.MenuExportData exportMenuConfig(Long menuId) {
-        SysMenu menu = menuMapper.selectById(menuId);
-        if (menu == null) {
-            throw new BusinessException("菜单不存在");
-        }
+        com.example.wms.modules.system.dto.MenuExportRequest request =
+                new com.example.wms.modules.system.dto.MenuExportRequest();
+        request.setScope(MenuTransferSupport.SCOPE_SINGLE);
+        request.setMenuId(menuId);
+        return exportMenuConfig(request);
+    }
 
-        com.example.wms.modules.system.dto.MenuExportData exportData =
-            new com.example.wms.modules.system.dto.MenuExportData();
-        exportData.setExportTime(java.time.LocalDateTime.now().toString());
-        exportData.setExportedBy(getCurrentUsername());
-
-        com.example.wms.modules.system.dto.MenuExportData.MenuConfigExport menuConfig =
-            new com.example.wms.modules.system.dto.MenuExportData.MenuConfigExport();
-        menuConfig.setPageName(menu.getPageName());
-        menuConfig.setIcon(menu.getIcon());
-        menuConfig.setTypeCode(menu.getTypeCode());
-        menuConfig.setMenuPositionCode(menu.getMenuPositionCode());
-        menuConfig.setSortNumber(menu.getSortNumber());
-        menuConfig.setMenuCode(menu.getMenuCode());
-        menuConfig.setUrl(menu.getUrl());
-        menuConfig.setLinkType(menu.getLinkType());
-        menuConfig.setSqlText(menu.getSqlText());
-        menuConfig.setTableName(menu.getTableName());
-        menuConfig.setPageType(menu.getPageType());
-        menuConfig.setConfigJson(menu.getConfigJson());
-        menuConfig.setI18nJson(menu.getI18nJson());
-
-        exportData.setMenu(menuConfig);
-
-        log.info("菜单配置导出成功: menuId={}, pageName={}", menuId, menu.getPageName());
-
-        return exportData;
+    /**
+     * 导出菜单配置（支持单菜单、目录及下属页面、所有菜单）
+     * @param request 导出请求
+     * @return 导出数据
+     */
+    public com.example.wms.modules.system.dto.MenuExportData exportMenuConfig(
+            com.example.wms.modules.system.dto.MenuExportRequest request) {
+        lowCodeAccessService.requireMenuDesigner();
+        List<SysMenu> visible = (request != null && MenuTransferSupport.SCOPE_SINGLE.equalsIgnoreCase(request.getScope()))
+                || request == null || !StringUtils.hasText(request.getScope())
+                ? List.of()
+                : visibleMenus(menuMapper.selectAllMenus());
+        return new MenuTransferSupport(menuMapper, objectMapper)
+                .exportMenus(request, visible, getCurrentUsername());
     }
 
     /**
@@ -2328,6 +2319,14 @@ public class MenuService {
     public com.example.wms.modules.system.dto.MenuImportResponse importMenuConfig(
             com.example.wms.modules.system.dto.MenuImportRequest request) {
         lowCodeAccessService.requireMenuDesigner();
+        if (MenuTransferSupport.isBatchImportRequest(request)) {
+            return new MenuTransferSupport(menuMapper, objectMapper).importBatchMenus(
+                    request,
+                    getCurrentUsername(),
+                    existing -> archiveMenuConfig(existing, "批量导入配置前自动归档"),
+                    this::syncMenuButtonsInternal);
+        }
+
         com.example.wms.modules.system.dto.MenuExportData exportData = request.getConfig();
         com.example.wms.modules.system.dto.MenuExportData.MenuConfigExport menuConfig = exportData.getMenu();
 
