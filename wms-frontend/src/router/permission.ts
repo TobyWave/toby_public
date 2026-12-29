@@ -1,4 +1,5 @@
 import { showFailure } from '@/utils/requestError'
+import { saveTabSnapshots } from '@/components/tabState'
 import { menuRoutes, normalizePath } from './menuRoutes'
 import router from './index'
 import { isAdmin, useUserStore } from '@/store/modules/user'
@@ -112,7 +113,12 @@ export function accessDecision(input: {
 }
 
 export function registerPermissionGuard(target: { beforeEach: Function; afterEach: Function }) {
+  // 浏览器刷新标记会保留到文档销毁，只在首次导航时消费。
+  const navigation = globalThis.performance?.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined
+  let reload = navigation?.type === 'reload'
   target.beforeEach(async (to: any, _from: any, next: any) => {
+  const resetTabs = reload
+  reload = false
   NProgress.start()
 
   const userStore = useUserStore()
@@ -155,6 +161,15 @@ export function registerPermissionGuard(target: { beforeEach: Function; afterEac
             return
           }
           next(`/login?redirect=${encodeURIComponent(to.fullPath)}`)
+          NProgress.done()
+          return
+        }
+      }
+
+      if (resetTabs) {
+        saveTabSnapshots(userStore.username, [])
+        if (to.fullPath !== '/dashboard') {
+          next({ path: '/dashboard', replace: true })
           NProgress.done()
           return
         }

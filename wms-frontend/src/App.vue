@@ -1,5 +1,5 @@
 <template>
-  <el-config-provider :locale="elementLocale">
+  <el-config-provider :locale="elementLocale" :dialog="{ draggable: true }">
     <router-view />
   </el-config-provider>
 </template>
